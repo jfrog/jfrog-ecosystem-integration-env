@@ -48,10 +48,14 @@ RUN curl -sL https://deb.nodesource.com/setup_24.x | bash - \
 
 # Pipenv + Poetry. Then explicitly upgrade pip / setuptools / cryptography to
 # versions past the known-vulnerable ones (CVE-2025-8869 in pip < 25.3,
+# CVE-2026-133949 / XRAY-1172638 in pip < 26.2.2, which bundles a certifi with compromised certificates,
 # CVE-2025-47273 in setuptools < 78.1.1, multiple CVEs in cryptography < 46.0.3).
 # Finally refresh the wheels that virtualenv bundles for venv creation;
 # without this, scans flag the old pip/setuptools wheel files inside
 # site-packages/virtualenv/seed/wheels/embed/ even after our system upgrade.
+# virtualenv also ships pip 26.0.1 (CVE-2026-133949 / XRAY-1172638) as the seed wheel for Python 3.9, the last
+# pip that supports 3.9. This image has Python 3.12 only, so that wheel is deleted. The cache directories may not exist, so find errors are ignored;
+# the test workflow checks that no pip 26.0.1 file is left.
 # --no-cache-dir avoids baking the wheel cache into the layer.
 # The *.cdx.json SBOM files shipped by pip/virtualenv list setuptools 70.3.0 (pip's build-time tool,
 # not installed), and scanners report it as CVE-2025-47273, so they are deleted.
@@ -62,8 +66,10 @@ RUN curl -sL https://deb.nodesource.com/setup_24.x | bash - \
 # which shadows the apt copies on sys.path.
 RUN pip install --no-cache-dir --quiet pipenv poetry \
     && pip install --no-cache-dir --quiet --upgrade --ignore-installed \
-         'pip>=25.3' 'setuptools>=78.1.1' 'cryptography>=46.0.3' \
+         'pip>=26.2.2' 'setuptools>=78.1.1' 'cryptography>=46.0.3' \
     && virtualenv --upgrade-embed-wheels \
+    && { find /usr/local/lib/python3.12/dist-packages/virtualenv "$HOME/.cache/virtualenv" "$HOME/.local/share/virtualenv" \
+           -name 'pip-26.0.1-*.whl' -delete 2>/dev/null || true; } \
     && find /usr/local/lib/python3.12/dist-packages -name '*.cdx.json' -delete
 
 # Install Go
@@ -126,3 +132,18 @@ RUN curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
     && apt-get install -yq --no-install-recommends \
          podman docker-ce-cli containerd.io \
     && rm -rf /var/lib/apt/lists/*
+
+# Why runc is replaced: the runc inside containerd.io (the newest Docker package, 2.4.2-4, and containerd's own
+# pinned version, v1.5.3) embeds golang.org/x/net 0.55.0. That is CVE-2026-39821 / XRAY-988717, fixed in x/net 0.57.0.
+# No stable runc 1.5 release has the fix (the backport PR was closed), and containerd.io has no build with runc 1.6 yet.
+# runc 1.6.0 (released 27 Nov 2026) embeds x/net 0.63.0, so its release binary replaces /usr/bin/runc.
+# REMOVE THIS STEP when a containerd.io package ships runc 1.6.0 or newer: check with
+# `go version -m /usr/bin/runc | grep x/net` on a fresh build, and keep the test in test.yml.
+# The SHA-256 below is of the runc.amd64 file of the GitHub release v1.6.0 (its GPG signature was checked
+# against the runc.keyring of that tag). Update RUNC_VERSION and RUNC_SHA256 together.
+ARG RUNC_VERSION=1.6.0
+ARG RUNC_SHA256=84da88622bbfa6dcccf52262ef52e81847ff5831190be71fdc7db1358bd199a4
+RUN curl -fsSL -o /usr/bin/runc "https://github.com/opencontainers/runc/releases/download/v${RUNC_VERSION}/runc.amd64" \
+    && echo "${RUNC_SHA256}  /usr/bin/runc" | sha256sum -c - \
+    && chmod 755 /usr/bin/runc \
+    && runc --version

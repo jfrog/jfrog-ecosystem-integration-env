@@ -40,8 +40,10 @@ jobs:
           docker run $IMAGE_NAME npm --version
           docker run $IMAGE_NAME nuget help
           docker run $IMAGE_NAME pip --version
+          docker run $IMAGE_NAME sh -c 'f=$(find / -xdev -name "pip-26.0.1*" 2>/dev/null); [ -z "$f" ] || { echo "Vulnerable pip files: $f"; exit 1; }'
           docker run $IMAGE_NAME pipenv --version
           docker run $IMAGE_NAME podman --version
+          docker run $IMAGE_NAME sh -c 'runc --version | grep -q "runc version 1.6.0"'
           docker run $IMAGE_NAME poetry --version
           docker run $IMAGE_NAME python --version
           docker run $IMAGE_NAME yarn --version
