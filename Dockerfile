@@ -1,3 +1,34 @@
+# The Go release used to build runc (below) and installed in the image. scripts/update_versions.py bumps it.
+ARG GO_TARBALL=go1.26.12.linux-amd64.tar.gz
+
+# runc is built from source, with the Go above and a patched golang.org/x/net, instead of using the
+# runc release binary: the newest release, v1.6.0, is built with Go 1.26.11 and x/net 0.63.0
+# (CVE-2026-97044, -97047, -97048, -97049, -97053). It is built without the optional libpathrs
+# Rust library, so runc uses its Go path handling.
+# Go back to the release binary when a runc release is built with the fixed Go and x/net versions.
+FROM ubuntu:24.04 AS runc-builder
+ARG GO_TARBALL
+ARG RUNC_VERSION=1.6.0
+# The commit of the v1.6.0 tag, checked after cloning.
+ARG RUNC_COMMIT=8445dfbfd07c1253fbe1264277655037e62bb1d6
+ARG XNET_VERSION=0.64.0
+ARG DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+    && apt-get install -yq --no-install-recommends ca-certificates curl git make gcc libc6-dev pkg-config libseccomp-dev \
+    && rm -rf /var/lib/apt/lists/*
+RUN curl -fsSL "https://golang.org/dl/${GO_TARBALL}" | tar -zxC /usr/local
+ENV PATH=/usr/local/go/bin:${PATH} GOTOOLCHAIN=local
+RUN git clone --branch "v${RUNC_VERSION}" --depth 1 https://github.com/opencontainers/runc.git /src/runc \
+    && cd /src/runc \
+    && test "$(git rev-parse HEAD)" = "${RUNC_COMMIT}" \
+    && go get "golang.org/x/net@v${XNET_VERSION}" \
+    && go mod tidy \
+    && go mod vendor \
+    && make static RUNC_BUILDTAGS=-libpathrs \
+    && ./runc --version \
+    && go version -m runc | grep -E "^runc: go|golang.org/x/net" \
+    && go version -m runc | grep -qE "golang.org/x/net[[:space:]]+v${XNET_VERSION}"
+
 FROM ubuntu:24.04
 
 SHELL ["/bin/bash", "-c"]
@@ -73,7 +104,8 @@ RUN pip install --no-cache-dir --quiet pipenv poetry \
     && find /usr/local/lib/python3.12/dist-packages -name '*.cdx.json' -delete
 
 # Install Go
-RUN curl -fL https://golang.org/dl/go1.26.11.linux-amd64.tar.gz | tar -zxC /usr/local
+ARG GO_TARBALL
+RUN curl -fL https://golang.org/dl/${GO_TARBALL} | tar -zxC /usr/local
 
 # Microsoft .NET SDK + Mono toolchain (NuGet, msbuild). Both apt sources are
 # registered, then a single apt install + cache strip in the same layer.
@@ -133,17 +165,8 @@ RUN curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
          podman docker-ce-cli containerd.io \
     && rm -rf /var/lib/apt/lists/*
 
-# Why runc is replaced: the runc inside containerd.io (the newest Docker package, 2.4.2-4, and containerd's own
-# pinned version, v1.5.3) embeds golang.org/x/net 0.55.0. That is CVE-2026-39821 / XRAY-988717, fixed in x/net 0.57.0.
-# No stable runc 1.5 release has the fix (the backport PR was closed), and containerd.io has no build with runc 1.6 yet.
-# runc 1.6.0 (released 27 Nov 2026) embeds x/net 0.63.0, so its release binary replaces /usr/bin/runc.
-# REMOVE THIS STEP when a containerd.io package ships runc 1.6.0 or newer: check with
-# `go version -m /usr/bin/runc | grep x/net` on a fresh build, and keep the test in test.yml.
-# The SHA-256 below is of the runc.amd64 file of the GitHub release v1.6.0 (its GPG signature was checked
-# against the runc.keyring of that tag). Update RUNC_VERSION and RUNC_SHA256 together.
-ARG RUNC_VERSION=1.6.0
-ARG RUNC_SHA256=84da88622bbfa6dcccf52262ef52e81847ff5831190be71fdc7db1358bd199a4
-RUN curl -fsSL -o /usr/bin/runc "https://github.com/opencontainers/runc/releases/download/v${RUNC_VERSION}/runc.amd64" \
-    && echo "${RUNC_SHA256}  /usr/bin/runc" | sha256sum -c - \
-    && chmod 755 /usr/bin/runc \
-    && runc --version
+# Why runc is replaced: the runc inside containerd.io embeds an old golang.org/x/net (CVE-2026-39821 /
+# XRAY-988717), and the runc v1.6.0 release binary is built with Go 1.26.11 and x/net 0.63.0. The
+# runc-builder stage at the top builds v1.6.0 from source with fixed versions; it replaces /usr/bin/runc.
+COPY --from=runc-builder /src/runc/runc /usr/bin/runc
+RUN runc --version
