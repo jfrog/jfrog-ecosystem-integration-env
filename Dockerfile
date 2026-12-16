@@ -129,7 +129,7 @@ RUN curl -sL https://packages.microsoft.com/config/ubuntu/24.04/packages-microso
 # NuGet CLI. The `nuget` apt package from the Mono focal repo bundles NuGet 5.7.0
 # (CVE-2024-0057, CVE-2023-29337, CVE-2022-41032), so install a current nuget.exe
 # and expose it as `nuget` via a mono wrapper.
-ARG NUGET_VERSION=6.14.3
+ARG NUGET_VERSION=6.14.4
 RUN mkdir -p /usr/local/lib/nuget \
     && curl -fsSL https://dist.nuget.org/win-x86-commandline/v${NUGET_VERSION}/nuget.exe -o /usr/local/lib/nuget/nuget.exe \
     && printf '#!/bin/sh\nexec mono /usr/local/lib/nuget/nuget.exe "$@"\n' > /usr/local/bin/nuget \
@@ -149,7 +149,7 @@ RUN curl -s "https://get.sdkman.io" | bash \
     && source "/home/frogger/.sdkman/bin/sdkman-init.sh" \
     && sdk install java `sdk list java | grep -E "$JAVA_VERSION.*tem" | head -1 | awk '{print $NF}'` && java -version \
     && sdk install maven \
-    && sdk install gradle 9.9.2 \
+    && sdk install gradle 9.9.4 \
     && /home/frogger/.sdkman/candidates/gradle/current/bin/gradle --version >/dev/null \
     && sdk flush archives \
     && rm -rf /home/frogger/.sdkman/tmp /home/frogger/.sdkman/var/log
