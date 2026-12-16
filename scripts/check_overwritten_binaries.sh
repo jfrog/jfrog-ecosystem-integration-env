@@ -29,8 +29,11 @@ echo "Image ${IMAGE}: ${#LAYERS[@]} layers, the first ${BASE_LAYERS} are from ${
 : > "$WORK/files.tsv"
 for i in "${!LAYERS[@]}"; do
   (( i < BASE_LAYERS )) && continue
-  tar -xOf "$WORK/image.tar" "${LAYERS[$i]}" | tar -tvf - \
+  # Extract the layer to a file: GNU tar detects a gzip or zstd layer from a file, not from a pipe.
+  tar -xf "$WORK/image.tar" -C "$WORK" "${LAYERS[$i]}"
+  tar -tvf "$WORK/${LAYERS[$i]}" \
     | awk -v n="$i" '$1 ~ /^-/ && $NF ~ /(^|\/)s?bin\// {print n "\t" $NF}' >> "$WORK/files.tsv"
+  rm -f "$WORK/${LAYERS[$i]}"
 done
 
 FOUND=$(awk -F'\t' '{c[$2]++; l[$2] = l[$2] " " $1} END {for (p in c) if (c[p] > 1) print p " (layers" l[p] ")"}' "$WORK/files.tsv" | sort)
