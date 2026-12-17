@@ -25,6 +25,11 @@ jobs:
       - name: Build Image
         run: docker build . -t "$IMAGE_NAME"
 
+      # Trivy and `jf docker scan` see only the final file system. The Xray watch on the jfrog-cli
+      # release bundles scans every layer, so a binary hidden by a later layer must fail here.
+      - name: Check no binary is overwritten in a later layer
+        run: bash scripts/check_overwritten_binaries.sh "$IMAGE_NAME" ubuntu:24.04
+
       # --ignore-unfixed: only report findings that have a fixed version, so every
       # failure can be fixed by a version bump.
       - name: Scan Image (report)

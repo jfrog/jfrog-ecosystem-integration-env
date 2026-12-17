@@ -156,17 +156,22 @@ RUN curl -s "https://get.sdkman.io" | bash \
 
 # Podman + Docker CLI. Docker apt source uses a signed-by keyring; everything
 # installed in one layer with the apt cache stripped.
-RUN curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
+#
+# Why runc is replaced: the runc inside containerd.io embeds an old golang.org/x/net (CVE-2026-39821 /
+# XRAY-988717), and the runc v1.6.0 release binary is built with Go 1.26.11 and x/net 0.63.0. The
+# runc-builder stage at the top builds v1.6.0 from source with fixed versions.
+# It replaces /usr/bin/runc in the SAME layer that installs containerd.io. A COPY in a later layer only
+# hides the old runc: it stays in the layer below, and the Xray watch on the jfrog-cli release bundles
+# scans every layer, so it blocked the distribution of the jfrog-cli-full-v2-jf 2.138.0 image.
+# scripts/check_overwritten_binaries.sh (scan workflow) fails when a later layer overwrites a binary.
+RUN --mount=type=bind,from=runc-builder,source=/src/runc/runc,target=/tmp/runc \
+    curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
          | gpg --dearmor -o /usr/share/keyrings/docker-archive-keyring.gpg \
     && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/docker-archive-keyring.gpg] https://download.docker.com/linux/ubuntu $(lsb_release -cs) stable" \
          > /etc/apt/sources.list.d/docker.list \
     && apt-get update \
     && apt-get install -yq --no-install-recommends \
          podman docker-ce-cli containerd.io \
+    && install -m 0755 /tmp/runc /usr/bin/runc \
+    && runc --version \
     && rm -rf /var/lib/apt/lists/*
-
-# Why runc is replaced: the runc inside containerd.io embeds an old golang.org/x/net (CVE-2026-39821 /
-# XRAY-988717), and the runc v1.6.0 release binary is built with Go 1.26.11 and x/net 0.63.0. The
-# runc-builder stage at the top builds v1.6.0 from source with fixed versions; it replaces /usr/bin/runc.
-COPY --from=runc-builder /src/runc/runc /usr/bin/runc
-RUN runc --version
